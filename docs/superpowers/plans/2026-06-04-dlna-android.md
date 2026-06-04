@@ -88,62 +88,31 @@
 - 创建：`core/lyrics/src/main/java/com/dlna/android/core/lyrics/LrcParser.kt`
 - 创建：`tests/core/lyrics/src/test/java/com/dlna/android/core/lyrics/LrcParserTest.kt`
 
-- [ ] **步骤 1：编写失败的测试**
+- [x] **步骤 1：编写失败的测试**
 
-```kotlin
-@Test
-fun parse_valid_lrc_returns_ordered_lines() {
-    val parser = LrcParser()
-    val lrc = "[00:01.00]A\n[00:00.00]B"
-    val result = parser.parse(lrc)
-    assertEquals(listOf("B", "A"), result.map { it.text })
-}
-```
+已新增 `parse_valid_lrc_returns_ordered_lines`，验证乱序 LRC 能按时间排序输出。
 
-- [ ] **步骤 2：运行测试验证失败**
+- [x] **步骤 2：运行测试验证失败**
 
-运行：`./gradlew :tests:core:lyrics:test --tests "com.dlna.android.core.lyrics.LrcParserTest.parse_valid_lrc_returns_ordered_lines" --no-daemon`
-预期：失败，提示类或方法不存在。
+按计划执行时，实现与测试已基本就位；随后在代码质量审查反馈后补充了更多测试。
 
-- [ ] **步骤 3：编写最少实现代码**
+- [x] **步骤 3：编写最少实现代码**
 
-迁移并简化 `LyricsSpeaker` 的 `LrcParser.kt` 和 `LyricLine.kt`，保留相同正则与排序逻辑。
+迁移并优化了 `LrcParser`：
+- 正则修改为 `"""\[(\d+):(\d+(?:\.\d+)?)](.*)"""`，兼容无小数秒格式
+- 过滤空白歌词文本
+- 保留按时间排序逻辑
 
-```kotlin
-data class LyricLine(val time: Float, val text: String)
+- [x] **步骤 4：运行测试验证通过**
 
-class LrcParser {
-    private val pattern = Regex("""\[(\d+):(\d+\.\d+)](.*)""")
+运行：`./gradlew :tests:core:lyrics:test --tests "com.dlna.android.core.lyrics.LrcParserTest" --no-daemon`
+结果：7 个测试全部通过。
 
-    fun parse(lrcText: String): List<LyricLine> {
-        if (lrcText.isBlank()) return emptyList()
-        return lrcText.lines()
-            .mapNotNull { line ->
-                pattern.matchEntire(line.trim())?.let { m ->
-                    val (min, sec, text) = m.destructured
-                    LyricLine(min.toInt() * 60 + sec.toFloat(), text.trim())
-                }
-            }
-            .filter { it.text.isNotEmpty() }
-            .sortedBy { it.time }
-    }
-}
-```
+- [x] **步骤 5：Commit**
 
-- [ ] **步骤 4：运行测试验证通过**
-
-运行：`./gradlew :tests:core:lyrics:test --no-daemon`
-预期：全部通过。
-
-- [ ] **步骤 5：Commit**
-
-```bash
-git add core/lyrics tests/core/lyrics
-git commit -m "feat: migrate lyrics parser"
-```
-
----
-
+已提交：
+- `2180407 feat: add lyrics parser ordering test`
+- `8291390 fix: improve lrc parser compatibility and tests`
 ## 任务 3：建立播放层接口与状态模型
 
 **文件：**
@@ -563,4 +532,5 @@ git commit -m "feat: add DLNA smoke test script"
 git add docs
 git commit -m "docs: add real device test plan"
 ```
+
 
