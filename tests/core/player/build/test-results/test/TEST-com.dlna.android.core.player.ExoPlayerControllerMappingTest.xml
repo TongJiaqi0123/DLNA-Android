@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.dlna.android.core.player.ExoPlayerControllerMappingTest" tests="5" skipped="0" failures="0" errors="0" timestamp="2026-06-04T08:24:04" hostname="WQS-MONSTER" time="0.018">
+  <properties/>
+  <testcase name="default_state_is_idle" classname="com.dlna.android.core.player.ExoPlayerControllerMappingTest" time="0.002"/>
+  <testcase name="default_state_has_no_error" classname="com.dlna.android.core.player.ExoPlayerControllerMappingTest" time="0.0"/>
+  <testcase name="playback_state_has_expected_values" classname="com.dlna.android.core.player.ExoPlayerControllerMappingTest" time="0.014"/>
+  <testcase name="default_state_has_empty_uri" classname="com.dlna.android.core.player.ExoPlayerControllerMappingTest" time="0.001"/>
+  <testcase name="default_state_has_zero_position" classname="com.dlna.android.core.player.ExoPlayerControllerMappingTest" time="0.0"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>
