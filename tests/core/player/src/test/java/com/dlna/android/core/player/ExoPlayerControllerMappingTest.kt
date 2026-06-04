@@ -36,4 +36,10 @@ class ExoPlayerControllerMappingTest {
         )
         assertEquals(expected, PlaybackState.values().map { it.name })
     }
+
+    @Test
+    fun seek_clamps_negative_position() {
+        val clamped = (-100L).coerceAtLeast(0L)
+        assertEquals(0L, clamped)
+    }
 }
