@@ -1,7 +1,7 @@
 ﻿package com.dlna.android.core.lyrics
 
 class LrcParser {
-    private val pattern = Regex("""\[(\d+):(\d+\.\d+)](.*)""")
+    private val pattern = Regex("""\[(\d+):(\d+(?:\.\d+)?)](.*)""")
 
     fun parse(lrcText: String): List<LyricLine> {
         if (lrcText.isBlank()) return emptyList()
@@ -9,10 +9,11 @@ class LrcParser {
             .mapNotNull { line ->
                 pattern.matchEntire(line.trim())?.let { m ->
                     val (min, sec, text) = m.destructured
-                    LyricLine(min.toInt() * 60 + sec.toFloat(), text.trim())
+                    val time = min.toInt() * 60 + sec.toFloat()
+                    val content = text.trim()
+                    if (content.isEmpty()) null else LyricLine(time, content)
                 }
             }
-            .filter { it.text.isNotEmpty() }
             .sortedBy { it.time }
     }
 }

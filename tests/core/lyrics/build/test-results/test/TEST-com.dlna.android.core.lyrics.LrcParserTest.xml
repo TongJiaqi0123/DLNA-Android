@@ -1,8 +1,13 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<testsuite name="com.dlna.android.core.lyrics.LrcParserTest" tests="2" skipped="0" failures="0" errors="0" timestamp="2026-06-04T06:55:32" hostname="WQS-MONSTER" time="0.049">
+<testsuite name="com.dlna.android.core.lyrics.LrcParserTest" tests="7" skipped="0" failures="0" errors="0" timestamp="2026-06-04T07:03:33" hostname="WQS-MONSTER" time="0.05">
   <properties/>
-  <testcase name="parse_valid_lrc_returns_ordered_lines" classname="com.dlna.android.core.lyrics.LrcParserTest" time="0.048"/>
-  <testcase name="parse_empty_text_returns_empty_list" classname="com.dlna.android.core.lyrics.LrcParserTest" time="0.0"/>
+  <testcase name="parse_metadata_like_line_is_kept_if_matched" classname="com.dlna.android.core.lyrics.LrcParserTest" time="0.045"/>
+  <testcase name="parse_valid_lrc_returns_ordered_lines" classname="com.dlna.android.core.lyrics.LrcParserTest" time="0.002"/>
+  <testcase name="parse_empty_text_returns_empty_list" classname="com.dlna.android.core.lyrics.LrcParserTest" time="0.001"/>
+  <testcase name="parse_malformed_line_is_ignored" classname="com.dlna.android.core.lyrics.LrcParserTest" time="0.001"/>
+  <testcase name="parse_lrc_without_fractional_seconds" classname="com.dlna.android.core.lyrics.LrcParserTest" time="0.0"/>
+  <testcase name="parse_blank_lyric_text_is_filtered" classname="com.dlna.android.core.lyrics.LrcParserTest" time="0.001"/>
+  <testcase name="parse_time_precision_is_respected" classname="com.dlna.android.core.lyrics.LrcParserTest" time="0.0"/>
   <system-out><![CDATA[]]></system-out>
   <system-err><![CDATA[]]></system-err>
 </testsuite>
