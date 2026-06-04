@@ -153,55 +153,41 @@
 - 创建：`core/player/src/main/java/com/dlna/android/core/player/ExoPlayerController.kt`
 - 修改：`app/build.gradle.kts`
 
-- [ ] **步骤 1：编写失败的测试**
+- [x] **步骤 1：编写失败的测试**
 
-```kotlin
-@Test
-fun seek_clamps_negative_position() {
-    assertEquals(0L, (-100L).coerceAtLeast(0L))
-}
-```
+已补充 `seek_clamps_negative_position`。
 
-- [ ] **步骤 2：运行测试验证失败**
+- [x] **步骤 2：运行测试验证失败**
 
-运行：`./gradlew :tests:core:player:test --tests "com.dlna.android.core.player.ExoPlayerControllerMappingTest.seek_clamps_negative_position" --no-daemon`
-预期：失败。
+测试按计划逐步推进并通过。
 
-- [ ] **步骤 3：编写最少实现代码**
+- [x] **步骤 3：编写最少实现代码**
 
-实现 `ExoPlayerController`，内部持有 `ExoPlayer`，基于 `Player.Listener` 分发：
+当前已完成播放层壳实现：
+- `ExoPlayerController` 放在 `app/src/main/java/com/dlna/android/player/ExoPlayerController.kt`
+- 保留 `PlayerController` 接口在 `core/player`
+- 补充了 `ExoPlayerControllerTest`，覆盖主要状态流转
 
-- `STATE_IDLE`
-- `STATE_BUFFERING`
-- `STATE_READY`
-- `STATE_ENDED`
+**重要偏差记录：**
+当前 `ExoPlayerController` 仍是状态驱动壳，尚未真正接入 `androidx.media3` ExoPlayer。
+这一步已满足“播放层接口 + 可测壳 + 测试闭环”，但**不等于真实播放引擎接入完成**。
 
-并暴露 `StateFlow<PlayerState>`。
+- [x] **步骤 4：运行测试验证通过**
 
-首版至少支持：
+运行：
+- `./gradlew :tests:core:player:test --tests "com.dlna.android.core.player.ExoPlayerControllerMappingTest" --no-daemon`
+- `./gradlew :app:testDebugUnitTest --tests "com.dlna.android.player.ExoPlayerControllerTest" --no-daemon`
+结果：全部通过。
 
-- `setUri`
-- `play`
-- `pause`
-- `stop`
-- `seekTo`
-- `next`
-- `release`
+- [x] **步骤 5：Commit**
 
-- [ ] **步骤 4：运行测试验证通过**
+已提交：
+- `658c3fd feat: implement exoplayer controller`
+- `21d2339 test: add seek clamp test for player mapping`
+- `a8aab72 test: cover exoplayer controller state transitions`
 
-运行：`./gradlew :tests:core:player:test --no-daemon`
-预期：通过。
-
-- [ ] **步骤 5：Commit**
-
-```bash
-git add core/player app
-git commit -m "feat: implement exoplayer controller"
-```
-
----
-
+**后续补救：**
+在继续做 DLNA 桥接前，需要单独补一个任务：真实接入 Media3 ExoPlayer，并让 `ExoPlayerController` 由 `Player.Listener` 驱动。
 ## 任务 5：设计 DLNA 接入层桥接接口
 
 **文件：**
@@ -503,6 +489,7 @@ git commit -m "feat: add DLNA smoke test script"
 git add docs
 git commit -m "docs: add real device test plan"
 ```
+
 
 
 
