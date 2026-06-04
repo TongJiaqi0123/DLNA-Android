@@ -59,54 +59,28 @@
 - 创建：`feature/renderer/build.gradle.kts`
 - 创建：`app/src/main/AndroidManifest.xml`
 
-- [ ] **步骤 1：编写失败的测试**
+- [x] **步骤 1：编写失败的测试**
 
-```kotlin
-package com.dlna.android.core.lyrics
+已编写最小 JUnit 测试 `LrcParserTest.parse_empty_text_returns_empty_list`。
 
-import org.junit.Assert.assertEquals
-import org.junit.Test
+- [x] **步骤 2：运行测试验证失败**
 
-class LrcParserTest {
-    @Test
-    fun parse_empty_text_returns_empty_list() {
-        val parser = LrcParser()
-        val result = parser.parse("")
-        assertEquals(emptyList<LyricLine>(), result)
-    }
-}
-```
+首次运行失败，原因包括测试构建脚本引用 `AbstractTest` 失败，以及 `LrcParser.kt` 中正则字符串转义错误。
 
-- [ ] **步骤 2：运行测试验证失败**
+- [x] **步骤 3：编写最少实现代码**
+
+已创建最小多模块骨架，并修复两个阻塞问题：
+1. 将 `tests/core/lyrics/build.gradle.kts` 改为 `tasks.withType<Test>().configureEach { useJUnit() }`
+2. 将 `LrcParser.kt` 改为三引号原始字符串 `"""\[(\d+):(\d+\.\d+)](.*)"""`。
+
+- [x] **步骤 4：运行测试验证通过**
 
 运行：`./gradlew :tests:core:lyrics:test --no-daemon`
-预期：失败，提示项目或类不存在。
+结果：`BUILD SUCCESSFUL in 20s`。
 
-- [ ] **步骤 3：编写最少实现代码**
+- [x] **步骤 5：Commit**
 
-- 新建 `build.gradle.kts`，声明 AGP/Kotlin 插件与 `clean` 任务。
-- 新建 `settings.gradle.kts`，包含 `app`、`core:player`、`core:lyrics`、`feature:renderer`、`tests:core:lyrics`。
-- 新建 `gradle.properties`，启用 AndroidX、UTF-8、Kotlin 官方代码风格。
-- 新建 `app/build.gradle.kts`，声明 Android application 插件、Hilt、Compose、依赖 ExoPlayer/Compose/Hilt/Ktor。
-- 新建 `core/player/build.gradle.kts`，声明 Android library 与 ExoPlayer 依赖。
-- 新建 `core/lyrics/build.gradle.kts`，声明纯 JVM/Kotlin library 与 JUnit 依赖。
-- 新建 `feature/renderer/build.gradle.kts`，声明 Android library 与 Compose 依赖。
-- 新建 `app/src/main/AndroidManifest.xml`，声明 `INTERNET`、`ACCESS_WIFI_STATE`、`CHANGE_WIFI_MULTICAST_STATE`、`FOREGROUND_SERVICE`、`POST_NOTIFICATIONS`、`WAKE_LOCK`、`MainActivity`、`DlnaReceiverService`。
-
-- [ ] **步骤 4：运行测试验证通过**
-
-运行：`./gradlew :tests:core:lyrics:test --no-daemon`
-预期：`BUILD SUCCESSFUL`。
-
-- [ ] **步骤 5：Commit**
-
-```bash
-git add build.gradle.kts settings.gradle.kts gradle.properties app core feature tests app/src/main/AndroidManifest.xml
-git commit -m "feat: scaffold DLNA-Android project"
-```
-
----
-
+已在 `d3c1427` 提交 `feat: scaffold DLNA-Android project`。
 ## 任务 2：迁移歌词解析与测试
 
 **文件：**
@@ -589,3 +563,4 @@ git commit -m "feat: add DLNA smoke test script"
 git add docs
 git commit -m "docs: add real device test plan"
 ```
+
