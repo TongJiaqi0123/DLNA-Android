@@ -120,62 +120,33 @@
 - 创建：`core/player/src/main/java/com/dlna/android/core/player/PlayerState.kt`
 - 创建：`tests/core/player/src/test/java/com/dlna/android/core/player/ExoPlayerControllerMappingTest.kt`
 
-- [ ] **步骤 1：编写失败的测试**
+- [x] **步骤 1：编写失败的测试**
 
-```kotlin
-@Test
-fun default_state_is_idle() {
-    val state = PlayerState()
-    assertEquals(PlaybackState.IDLE, state.playbackState)
-}
-```
+已创建最小测试 `default_state_is_idle`，验证默认 `PlayerState` 为 `IDLE`。
 
-- [ ] **步骤 2：运行测试验证失败**
+- [x] **步骤 2：运行测试验证失败**
 
-运行：`./gradlew :tests:core:player:test --no-daemon`
-预期：失败。
+首次因 `core:player` 仍为 Android library 无法直接跑纯 JVM 测试，随后修正模块类型。
 
-- [ ] **步骤 3：编写最少实现代码**
+- [x] **步骤 3：编写最少实现代码**
 
-```kotlin
-data class PlayerState(
-    val playbackState: PlaybackState = PlaybackState.IDLE,
-    val uri: String = "",
-    val title: String = "",
-    val artist: String = "",
-    val album: String = "",
-    val positionMs: Long = 0L,
-    val durationMs: Long = 0L,
-    val errorMessage: String? = null
-)
-```
+已实现：
+- `PlaybackState` 枚举
+- `PlayerState` 数据类
+- `PlayerController` 接口
 
-```kotlin
-interface PlayerController {
-    fun setUri(uri: String)
-    fun play()
-    fun pause()
-    fun stop()
-    fun seekTo(ms: Long)
-    fun next(nextUri: String)
-    fun release()
-}
-```
+并将 `core:player` 改为纯 JVM 模块，保持测试可执行。
 
-- [ ] **步骤 4：运行测试验证通过**
+- [x] **步骤 4：运行测试验证通过**
 
-运行：`./gradlew :tests:core:player:test --no-daemon`
-预期：通过。
+运行：`./gradlew :tests:core:player:test --tests "com.dlna.android.core.player.ExoPlayerControllerMappingTest" --no-daemon`
+结果：5 个测试全部通过。
 
-- [ ] **步骤 5：Commit**
+- [x] **步骤 5：Commit**
 
-```bash
-git add core/player tests/core/player
-git commit -m "feat: add player contract and state model"
-```
-
----
-
+已提交：
+- `3817733 feat: add player contract and state model`
+- `c54ebfe chore: add gitignore and remove cached build artifacts`
 ## 任务 4：实现 ExoPlayer 播放层
 
 **文件：**
@@ -532,5 +503,6 @@ git commit -m "feat: add DLNA smoke test script"
 git add docs
 git commit -m "docs: add real device test plan"
 ```
+
 
 
