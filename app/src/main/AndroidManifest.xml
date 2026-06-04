@@ -34,9 +34,9 @@
             </intent-filter>
         </activity>
 
+        <!-- DLNA 接收端服务（基于 DLNA-Cast） -->
         <service
             android:name=".service.DlnaReceiverService"
-            android:exported="false"
-            android:foregroundServiceType="mediaPlayback" />
+            android:exported="false" />
     </application>
 </manifest>

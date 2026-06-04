@@ -33,12 +33,17 @@ android {
     kotlinOptions { jvmTarget = "17" }
     buildFeatures { compose = true }
     composeOptions { kotlinCompilerExtensionVersion = "1.5.4" }
-    packaging { resources { excludes += "/META-INF/{AL2.0,LGPL2.1}" } }
+    packaging {
+        resources { excludes += "/META-INF/{AL2.0,LGPL2.1}" }
+        // cling 依赖 jetty，需要排除 beans.xml
+        resources { excludes += "/META-INF/beans.xml" }
+    }
 }
 
 dependencies {
     implementation(project(":core:player"))
     implementation(project(":core:lyrics"))
+    implementation(project(":core:dmr"))
     implementation(project(":feature:renderer"))
 
     implementation("androidx.core:core-ktx:1.12.0")
@@ -71,6 +76,11 @@ dependencies {
     // Media3 ExoPlayer — 真实播放器接入
     implementation("androidx.media3:media3-exoplayer:1.2.1")
 
+    // cling 依赖需要排除 slf4j-simple 重复
+    configurations.configureEach {
+        exclude(group = "org.slf4j", module = "slf4j-simple")
+    }
+
     testImplementation("junit:junit:4.13.2")
     androidTestImplementation("androidx.test.ext:junit:1.1.5")
     androidTestImplementation("androidx.test.espresso:espresso-core:3.5.1")
@@ -79,3 +89,4 @@ dependencies {
 }
 
 kapt { correctErrorTypes = true }
+

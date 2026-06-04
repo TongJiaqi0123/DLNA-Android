@@ -3,14 +3,11 @@
 /local.properties
 /.idea
 .DS_Store
-/build
-/app/build
-/core/*/build
-/feature/*/build
-/tests/*/build
+**/build
 /captures
 .externalNativeBuild
 .cxx
 local.properties
 .codex/
 tmp_*.md
+third_party/
