@@ -7,6 +7,7 @@
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 
@@ -22,6 +23,7 @@
         android:usesCleartextTraffic="true"
         tools:targetApi="34">
 
+        <!-- 主界面：显示等待投屏状态 -->
         <activity
             android:name=".MainActivity"
             android:exported="true"
@@ -34,9 +36,25 @@
             </intent-filter>
         </activity>
 
-        <!-- DLNA 接收端服务（基于 DLNA-Cast） -->
+        <!-- DLNA 投屏播放器 Activity（照搬 DLNA-Cast 模式） -->
+        <activity
+            android:name=".service.PlayerRendererActivity"
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:screenOrientation="landscape"
+            android:keepScreenOn="true"
+            android:theme="@style/Theme.DlnaPlayer">
+            <intent-filter>
+                <action android:name="com.dlna.action.SetAvTransport" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+
+        <!-- DLNA 接收端服务 -->
         <service
-            android:name=".service.DlnaReceiverService"
-            android:exported="false" />
+            android:name="com.android.cast.dlna.dmr.DLNARendererService"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice" />
     </application>
 </manifest>
+

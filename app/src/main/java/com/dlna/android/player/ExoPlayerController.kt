@@ -8,12 +8,19 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /**
- * 真实接入播放器的控制器。
+ * 真实接入播放器的控制器，实现 [PlayerController] 接口。
  *
- * 通过 [PlayerAdapter] 抽象底层播放引擎，状态由播放器回调驱动，
- * 位置信息通过 [PositionScheduler] 定时轮询获取。
+ * 架构设计：
+ * - 通过 [PlayerAdapter] 抽象底层播放引擎（可替换为 Fake 用于测试）
+ * - 通过 [PositionScheduler] 抽象位置轮询机制（可替换为 Fake 用于测试）
+ * - 状态由播放器回调驱动，通过 [StateFlow] 暴露给 UI
  *
- * @param adapter 播放器适配器（真实 ExoPlayer 或测试 Fake）
+ * 状态驱动方式：
+ * 1. ExoPlayer 的 Listener 回调 → 更新 _state
+ * 2. PositionScheduler 定时轮询 → 更新 positionMs
+ * 3. UI 层通过 collect state 自动重组
+ *
+ * @param adapter   播放器适配器（生产用 ExoPlayerAdapter，测试用 Fake）
  * @param scheduler 位置轮询调度器（生产用 HandlerPositionScheduler，测试用 Fake）
  */
 class ExoPlayerController(
@@ -21,12 +28,15 @@ class ExoPlayerController(
     private val scheduler: PositionScheduler
 ) : PlayerController {
 
+    /** 当前播放器状态，UI 层通过 collect 监听 */
     private val _state = MutableStateFlow(PlayerState())
     val state: StateFlow<PlayerState> = _state.asStateFlow()
 
+    /** 定时轮询任务，每 500ms 读取一次播放位置 */
     private val positionPoller = Runnable { updatePosition() }
 
     init {
+        // 注册播放器事件监听，将 ExoPlayer 的回调转换为状态更新
         adapter.listener = object : PlayerAdapter.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 if (isPlaying) {
@@ -118,6 +128,7 @@ class ExoPlayerController(
         _state.value = PlayerState()
     }
 
+    /** 轮询回调：从播放器读取当前位置并更新状态 */
     private fun updatePosition() {
         val pos = adapter.currentPosition
         _state.value = _state.value.copy(positionMs = pos)
@@ -131,6 +142,15 @@ class ExoPlayerController(
         scheduler.stop()
     }
 
+    /**
+     * 将 ExoPlayer 的播放状态映射为本项目的 PlaybackState。
+     *
+     * 映射关系：
+     * - STATE_IDLE     → IDLE（空闲）
+     * - STATE_BUFFERING → PREPARING（缓冲中）
+     * - STATE_READY    → PLAYING 或 PAUSED（取决于 isPlaying）
+     * - STATE_ENDED    → STOPPED（播放结束）
+     */
     private fun mapPlaybackState(exoState: Int, isPlaying: Boolean): PlaybackState {
         return when (exoState) {
             PlayerAdapter.STATE_IDLE -> PlaybackState.IDLE
@@ -142,6 +162,7 @@ class ExoPlayerController(
     }
 
     companion object {
+        /** 位置轮询间隔：500 毫秒 */
         private const val POSITION_POLL_INTERVAL_MS = 500L
     }
 }

@@ -11,3 +11,16 @@ local.properties
 .codex/
 tmp_*.md
 third_party/
+artifacts/
+.refs/
+*.bak
+*.class
+install_out*.txt
+install_err*.txt
+javap_*.txt
+reflect_cling.txt
+netease_*.png
+netease_*.xml
+vivo_*.png
+vivo_*.xml
+ReflectCling.java

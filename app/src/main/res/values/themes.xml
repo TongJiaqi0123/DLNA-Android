@@ -1,4 +1,6 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <resources>
     <style name="Theme.DlnaAndroid" parent="android:Theme.Material.Light.NoActionBar" />
+    <!-- PlayerRendererActivity 需要 AppCompat 主题 -->
+    <style name="Theme.DlnaPlayer" parent="Theme.AppCompat.NoActionBar" />
 </resources>
