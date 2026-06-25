@@ -1,12 +1,17 @@
-﻿package com.android.cast.dlna.dmr
+package com.android.cast.dlna.dmr
 
 import android.content.Context
 import android.content.Intent
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.net.wifi.WifiManager
 import android.os.Build
+import android.os.Handler
+import android.os.HandlerThread
 import android.os.IBinder
+import android.os.Looper
+import android.os.PowerManager
 import com.android.cast.dlna.core.Utils
 import com.android.cast.dlna.core.getLogger
 import com.android.cast.dlna.dmr.service.AVTransportController
@@ -20,6 +25,7 @@ import org.fourthline.cling.android.AndroidUpnpServiceConfiguration
 import org.fourthline.cling.android.AndroidUpnpServiceImpl
 import org.fourthline.cling.binding.annotations.AnnotationLocalServiceBinder
 import org.fourthline.cling.model.DefaultServiceManager
+import org.fourthline.cling.model.ServiceReference
 import org.fourthline.cling.model.action.ActionException
 import org.fourthline.cling.model.ValidationException
 import org.fourthline.cling.model.meta.DeviceDetails
@@ -34,6 +40,7 @@ import org.fourthline.cling.model.types.UDN
 import org.fourthline.cling.model.types.UnsignedIntegerFourBytes
 import org.fourthline.cling.support.avtransport.lastchange.AVTransportLastChangeParser
 import org.fourthline.cling.support.avtransport.lastchange.AVTransportVariable
+import org.fourthline.cling.support.connectionmanager.AbstractPeeringConnectionManagerService
 import org.fourthline.cling.support.connectionmanager.ConnectionManagerService
 import org.fourthline.cling.support.lastchange.LastChangeAwareServiceManager
 import org.fourthline.cling.support.model.Channel
@@ -82,6 +89,15 @@ open class DLNARendererService : AndroidUpnpServiceImpl() {
             ProtocolInfo("http-get:*:audio/x-flac:*"),
             ProtocolInfo("http-get:*:audio/wav:*"),
             ProtocolInfo("http-get:*:audio/x-wav:*"),
+            ProtocolInfo("http-get:*:video/mp4:*"),
+            ProtocolInfo("http-get:*:video/mpeg:*"),
+            ProtocolInfo("http-get:*:video/x-matroska:*"),
+            ProtocolInfo("http-get:*:video/webm:*"),
+            ProtocolInfo("http-get:*:video/avi:*"),
+            ProtocolInfo("http-get:*:video/x-msvideo:*"),
+            ProtocolInfo("http-get:*:video/quicktime:*"),
+            ProtocolInfo("http-get:*:video/x-flv:*"),
+            ProtocolInfo("http-get:*:video/3gpp:*"),
             ProtocolInfo("http-get:*:application/octet-stream:*")
         )
 
@@ -96,17 +112,63 @@ open class DLNARendererService : AndroidUpnpServiceImpl() {
             ConnectionInfo.Status.Unknown
         )
 
-        fun createConnectionManagerService(): ConnectionManagerService =
-            object : ConnectionManagerService(
+        fun createConnectionManagerService(): AbstractPeeringConnectionManagerService =
+            object : AbstractPeeringConnectionManagerService(
                 ProtocolInfos(),
                 supportedSinkProtocolInfo()
             ) {
                 override fun getCurrentConnectionIDs(): CSV<UnsignedIntegerFourBytes> =
-                    CSVUnsignedIntegerFourBytes()
+                    CSVUnsignedIntegerFourBytes().also {
+                        println("DLNA_ConnectionManager: getCurrentConnectionIDs: empty")
+                    }
 
                 @Throws(ActionException::class)
                 override fun getCurrentConnectionInfo(connectionID: Int): ConnectionInfo =
-                    if (connectionID == 0) defaultConnectionInfo() else super.getCurrentConnectionInfo(connectionID)
+                    if (connectionID == 0) {
+                        defaultConnectionInfo().also {
+                            println("DLNA_ConnectionManager: getCurrentConnectionInfo: id=0,status=${it.connectionStatus}")
+                        }
+                    } else {
+                        println("DLNA_ConnectionManager: getCurrentConnectionInfo: id=$connectionID,delegate")
+                        super.getCurrentConnectionInfo(connectionID)
+                    }
+
+                /** 响应 PrepareForConnection（不加 synchronized，避免锁竞争） */
+                @Throws(ActionException::class)
+                override fun prepareForConnection(
+                    remoteProtocolInfo: ProtocolInfo,
+                    peerServiceReference: ServiceReference,
+                    peerConnectionID: Int,
+                    direction: String
+                ): ConnectionInfo = defaultConnectionInfo().also {
+                    println("DLNA_ConnectionManager: prepareForConnection: protocol=$remoteProtocolInfo,peerConnectionID=$peerConnectionID,direction=$direction,status=${it.connectionStatus}")
+                }
+
+                /** 响应 ConnectionComplete（不加 synchronized） */
+                @Throws(ActionException::class)
+                override fun connectionComplete(connectionID: Int) {
+                    println("DLNA_ConnectionManager: connectionComplete: id=$connectionID")
+                }
+
+                override fun createConnection(
+                    connectionID: Int,
+                    peerConnectionID: Int,
+                    peerServiceReference: ServiceReference,
+                    direction: ConnectionInfo.Direction,
+                    protocolInfo: ProtocolInfo
+                ): ConnectionInfo = defaultConnectionInfo()
+
+                override fun closeConnection(connectionInfo: ConnectionInfo) {
+                    println("DLNA_ConnectionManager: closeConnection: id=${connectionInfo.connectionID},status=${connectionInfo.connectionStatus}")
+                }
+
+                override fun peerFailure(
+                    invocation: org.fourthline.cling.model.action.ActionInvocation<*>,
+                    operation: org.fourthline.cling.model.message.UpnpResponse?,
+                    defaultMsg: String
+                ) {
+                    // no-op
+                }
             }
 
         /**
@@ -135,6 +197,22 @@ open class DLNARendererService : AndroidUpnpServiceImpl() {
     /** 本机创建的 UPnP 设备，用于在局域网中广播和注销 */
     private var localDevice: LocalDevice? = null
 
+    /** 缓存的 AVTransportServiceImpl 实例，避免每次通过 DefaultServiceManager 获取时锁竞争 */
+    private var cachedAvTransportImpl: AVTransportServiceImpl? = null
+
+    /** 缓存的 DefaultServiceManager 引用，用于获取 PropertyChangeSupport 绕过锁 */
+    private var cachedAvTransportManager: DefaultServiceManager<*>? = null
+
+    /** WiFi 锁，防止 WiFi 休眠导致 DLNA 连接断开 */
+    private var wifiLock: WifiManager.WifiLock? = null
+
+    /** CPU 唤醒锁，防止 CPU 休眠 */
+    private var wakeLock: PowerManager.WakeLock? = null
+
+    /** 后台线程，用于防抖发送 GENA NOTIFY，避免阻塞 cling 线程 */
+    private val notifyHandlerThread = HandlerThread("DLNA-Notify").apply { start() }
+    private val notifyHandler = Handler(notifyHandlerThread.looper)
+
     override fun createConfiguration(): UpnpServiceConfiguration {
         return object : AndroidUpnpServiceConfiguration() {
             // UPnP 设备存活通知间隔：每 5 秒向局域网广播一次"我还活着"
@@ -145,6 +223,7 @@ open class DLNARendererService : AndroidUpnpServiceImpl() {
     override fun onCreate() {
         logger.i("DLNARendererService create.")
         startForeground(NOTIFICATION_ID, createNotification())
+        acquireLocks()
         super.onCreate()
         avTransportControl = AVTransportController(applicationContext)
         audioControl = AudioRenderController(applicationContext)
@@ -188,12 +267,55 @@ open class DLNARendererService : AndroidUpnpServiceImpl() {
 
     override fun onDestroy() {
         logger.w("DLNARendererService destroy.")
+        notifyHandler.removeCallbacksAndMessages(null)
+        notifyHandlerThread.quitSafely()
+        releaseLocks()
         localDevice?.also { device ->
             upnpService.registry.removeDevice(device)
         }
         // 清除播放器绑定，避免内存泄漏
         (avTransportControl as? AVTransportController)?.mediaControl = null
         super.onDestroy()
+    }
+
+    private fun acquireLocks() {
+        try {
+            val wifiManager = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+            wifiLock = wifiManager?.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "DLNA:WiFi")
+            wifiLock?.acquire()
+            logger.i("WiFi lock acquired")
+        } catch (e: Exception) {
+            logger.w("Failed to acquire WiFi lock: ${e.message}")
+        }
+        try {
+            val powerManager = getSystemService(Context.POWER_SERVICE) as PowerManager
+            wakeLock = powerManager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "DLNA:CPU")
+            wakeLock?.acquire()
+            logger.i("Wake lock acquired")
+        } catch (e: Exception) {
+            logger.w("Failed to acquire wake lock: ${e.message}")
+        }
+    }
+
+    private fun releaseLocks() {
+        try {
+            wifiLock?.let {
+                if (it.isHeld) it.release()
+                logger.i("WiFi lock released")
+            }
+            wifiLock = null
+        } catch (e: Exception) {
+            logger.w("Failed to release WiFi lock: ${e.message}")
+        }
+        try {
+            wakeLock?.let {
+                if (it.isHeld) it.release()
+                logger.i("Wake lock released")
+            }
+            wakeLock = null
+        } catch (e: Exception) {
+            logger.w("Failed to release wake lock: ${e.message}")
+        }
     }
 
     /**
@@ -237,27 +359,33 @@ open class DLNARendererService : AndroidUpnpServiceImpl() {
     private fun createServices(): Array<LocalService<*>> {
         val binder = AnnotationLocalServiceBinder()
 
-        // ConnectionManager 服务（连接管理，功能简单）
+        // ConnectionManager 服务（连接管理）
         @Suppress("UNCHECKED_CAST")
-        val connectionManager = binder.read(ConnectionManagerService::class.java) as LocalService<ConnectionManagerService>
-        connectionManager.manager = object : DefaultServiceManager<ConnectionManagerService>(
+        val connectionManager = binder.read(AbstractPeeringConnectionManagerService::class.java) as LocalService<AbstractPeeringConnectionManagerService>
+        connectionManager.manager = object : DefaultServiceManager<AbstractPeeringConnectionManagerService>(
             connectionManager,
-            ConnectionManagerService::class.java
+            AbstractPeeringConnectionManagerService::class.java
         ) {
-            override fun createServiceInstance(): ConnectionManagerService =
+            override fun createServiceInstance(): AbstractPeeringConnectionManagerService =
                 createConnectionManagerService()
         }
 
         // AVTransport 服务（核心：播放/暂停/停止/跳转/切歌）
         @Suppress("UNCHECKED_CAST")
         val avTransport = binder.read(AVTransportServiceImpl::class.java) as LocalService<AVTransportServiceImpl>
-        avTransport.manager = object : LastChangeAwareServiceManager<AVTransportServiceImpl>(
+        val avTransportManager = object : LastChangeAwareServiceManager<AVTransportServiceImpl>(
             avTransport,
             AVTransportServiceImpl::class.java,
             AVTransportLastChangeParser()
         ) {
-            override fun createServiceInstance(): AVTransportServiceImpl = AVTransportServiceImpl(avTransportControl as AVTransportController)
+            override fun createServiceInstance(): AVTransportServiceImpl {
+                val impl = AVTransportServiceImpl(avTransportControl as AVTransportController)
+                cachedAvTransportImpl = impl
+                cachedAvTransportManager = this
+                return impl
+            }
         }
+        avTransport.manager = avTransportManager
 
         // RenderingControl 服务（音量/静音控制）
         @Suppress("UNCHECKED_CAST")
@@ -284,6 +412,15 @@ open class DLNARendererService : AndroidUpnpServiceImpl() {
     }
 
     /**
+     * 防抖调度通知：取消旧通知，延迟 30ms 后在后台线程执行。
+     * 避免在 cling 锁持有期间执行 GENA HTTP 请求导致锁超时。
+     */
+    private fun scheduleNotification(block: () -> Unit) {
+        notifyHandler.removeCallbacksAndMessages(null)
+        notifyHandler.postDelayed(block, 30)
+    }
+
+    /**
      * 向 DLNA 控制点通知 AVTransport 的状态变化（完整快照）。
      *
      * 通过 LastChange 机制将 TransportState、MediaInfo、PositionInfo 等
@@ -292,22 +429,22 @@ open class DLNARendererService : AndroidUpnpServiceImpl() {
      * @param state 要通知的渲染状态，null 时不更新状态（只推送当前状态快照）
      */
     fun notifyAvTransportLastChange(state: RenderState? = null) {
-        val service = localDevice?.findService(UDAServiceId("AVTransport")) ?: return
-        val manager = service.manager
-        val implementation = manager?.implementation as? AVTransportServiceImpl ?: return
-        val lastChangeManager = manager as? LastChangeAwareServiceManager ?: return
-        try {
-            implementation.lastChange.reset()
-            implementation.appendCurrentState(implementation.lastChange, UnsignedIntegerFourBytes(0))
-            state?.let {
-                implementation.lastChange.setEventedValue(
-                    0,
-                    AVTransportVariable.TransportState(it.toTransportState())
-                )
+        val implementation = cachedAvTransportImpl ?: return
+        val pcs = cachedAvTransportManager?.propertyChangeSupport ?: return
+        scheduleNotification {
+            try {
+                implementation.lastChange.reset()
+                implementation.appendCurrentState(implementation.lastChange, UnsignedIntegerFourBytes(0))
+                state?.let {
+                    implementation.lastChange.setEventedValue(
+                        0,
+                        AVTransportVariable.TransportState(it.toTransportState())
+                    )
+                }
+                implementation.lastChange.fire(pcs)
+            } catch (ex: Exception) {
+                logger.w("notify AVTransport LastChange failed: $ex")
             }
-            lastChangeManager.fireLastChange()
-        } catch (ex: Exception) {
-            logger.w("notify AVTransport LastChange failed: $ex")
         }
     }
 
@@ -318,32 +455,32 @@ open class DLNARendererService : AndroidUpnpServiceImpl() {
      * 用于播放/暂停等操作后立即同步位置，避免控制点位置显示延迟。
      */
     fun notifyAvTransportStateAndPositionLastChange(state: RenderState? = null, position: String? = null, duration: String? = null) {
-        val service = localDevice?.findService(UDAServiceId("AVTransport")) ?: return
-        val manager = service.manager
-        val implementation = manager?.implementation as? AVTransportServiceImpl ?: return
-        val lastChangeManager = manager as? LastChangeAwareServiceManager ?: return
-        try {
-            implementation.lastChange.reset()
-            implementation.appendCurrentState(implementation.lastChange, UnsignedIntegerFourBytes(0))
-            state?.let {
-                implementation.lastChange.setEventedValue(
-                    0,
-                    AVTransportVariable.TransportState(it.toTransportState())
-                )
+        val implementation = cachedAvTransportImpl ?: return
+        val pcs = cachedAvTransportManager?.propertyChangeSupport ?: return
+        scheduleNotification {
+            try {
+                implementation.lastChange.reset()
+                implementation.appendCurrentState(implementation.lastChange, UnsignedIntegerFourBytes(0))
+                state?.let {
+                    implementation.lastChange.setEventedValue(
+                        0,
+                        AVTransportVariable.TransportState(it.toTransportState())
+                    )
+                }
+                if (position != null && duration != null) {
+                    (avTransportControl as? AVTransportController)?.updatePosition(position, duration)
+                    implementation.lastChange.setEventedValue(
+                        0,
+                        AVTransportVariable.RelativeTimePosition(position),
+                        AVTransportVariable.AbsoluteTimePosition(position),
+                        AVTransportVariable.CurrentTrackDuration(duration),
+                        AVTransportVariable.CurrentMediaDuration(duration)
+                    )
+                }
+                implementation.lastChange.fire(pcs)
+            } catch (ex: Exception) {
+                logger.w("notify AVTransport state+position LastChange failed: $ex")
             }
-            if (position != null && duration != null) {
-                (avTransportControl as? AVTransportController)?.updatePosition(position, duration)
-                implementation.lastChange.setEventedValue(
-                    0,
-                    AVTransportVariable.RelativeTimePosition(position),
-                    AVTransportVariable.AbsoluteTimePosition(position),
-                    AVTransportVariable.CurrentTrackDuration(duration),
-                    AVTransportVariable.CurrentMediaDuration(duration)
-                )
-            }
-            lastChangeManager.fireLastChange()
-        } catch (ex: Exception) {
-            logger.w("notify AVTransport state with position LastChange failed: $ex")
         }
     }
 
@@ -355,73 +492,77 @@ open class DLNARendererService : AndroidUpnpServiceImpl() {
 
     /** 仅通知传输状态变化（不携带位置信息） */
     private fun notifyAvTransportTransportStateLastChange(state: RenderState? = null) {
-        val service = localDevice?.findService(UDAServiceId("AVTransport")) ?: return
-        val manager = service.manager
-        val implementation = manager?.implementation as? AVTransportServiceImpl ?: return
-        val lastChangeManager = manager as? LastChangeAwareServiceManager ?: return
+        val implementation = cachedAvTransportImpl ?: return
+        val pcs = cachedAvTransportManager?.propertyChangeSupport ?: return
         val transportState = state?.toTransportState() ?: avTransportControl.transportInfo.currentTransportState
-        try {
-            implementation.lastChange.reset()
-            implementation.lastChange.setEventedValue(
-                0,
-                AVTransportVariable.TransportState(transportState),
-                AVTransportVariable.TransportStatus(TransportStatus.OK),
-                AVTransportVariable.TransportPlaySpeed("1"),
-                AVTransportVariable.CurrentTransportActions(avTransportControl.currentTransportActions)
-            )
-            lastChangeManager.fireLastChange()
-        } catch (ex: Exception) {
-            logger.w("notify AVTransport transport state LastChange failed: $ex")
+        scheduleNotification {
+            try {
+                implementation.lastChange.reset()
+                implementation.lastChange.setEventedValue(
+                    0,
+                    AVTransportVariable.TransportState(transportState),
+                    AVTransportVariable.TransportStatus(TransportStatus.OK),
+                    AVTransportVariable.TransportPlaySpeed("1"),
+                    AVTransportVariable.CurrentTransportActions(avTransportControl.currentTransportActions)
+                )
+                implementation.lastChange.fire(pcs)
+            } catch (ex: Exception) {
+                logger.w("notify AVTransport transport state LastChange failed: $ex")
+            }
         }
     }
 
     /** 仅通知播放位置变化（不携带传输状态） */
     fun notifyAvTransportPositionLastChange(position: String, duration: String) {
-        val service = localDevice?.findService(UDAServiceId("AVTransport")) ?: return
-        val manager = service.manager
-        val implementation = manager?.implementation as? AVTransportServiceImpl ?: return
-        val lastChangeManager = manager as? LastChangeAwareServiceManager ?: return
-        try {
-            (avTransportControl as? AVTransportController)?.updatePosition(position, duration)
-            implementation.lastChange.reset()
-            implementation.appendCurrentState(implementation.lastChange, UnsignedIntegerFourBytes(0))
-            implementation.lastChange.setEventedValue(
-                0,
-                AVTransportVariable.TransportState(avTransportControl.transportInfo.currentTransportState),
-                AVTransportVariable.TransportStatus(TransportStatus.OK),
-                AVTransportVariable.TransportPlaySpeed("1"),
-                AVTransportVariable.CurrentTransportActions(avTransportControl.currentTransportActions),
-                AVTransportVariable.RelativeTimePosition(position),
-                AVTransportVariable.AbsoluteTimePosition(position),
-                AVTransportVariable.CurrentTrackDuration(duration),
-                AVTransportVariable.CurrentMediaDuration(duration)
-            )
-            lastChangeManager.fireLastChange()
-        } catch (ex: Exception) {
-            logger.w("notify AVTransport position LastChange failed: $ex")
+        val implementation = cachedAvTransportImpl ?: return
+        val pcs = cachedAvTransportManager?.propertyChangeSupport ?: return
+        scheduleNotification {
+            try {
+                (avTransportControl as? AVTransportController)?.updatePosition(position, duration)
+                implementation.lastChange.reset()
+                implementation.appendCurrentState(implementation.lastChange, UnsignedIntegerFourBytes(0))
+                implementation.lastChange.setEventedValue(
+                    0,
+                    AVTransportVariable.TransportState(avTransportControl.transportInfo.currentTransportState),
+                    AVTransportVariable.TransportStatus(TransportStatus.OK),
+                    AVTransportVariable.TransportPlaySpeed("1"),
+                    AVTransportVariable.CurrentTransportActions(avTransportControl.currentTransportActions),
+                    AVTransportVariable.RelativeTimePosition(position),
+                    AVTransportVariable.AbsoluteTimePosition(position),
+                    AVTransportVariable.CurrentTrackDuration(duration),
+                    AVTransportVariable.CurrentMediaDuration(duration)
+                )
+                implementation.lastChange.fire(pcs)
+            } catch (ex: Exception) {
+                logger.w("notify AVTransport position LastChange failed: $ex")
+            }
         }
     }
 
     /** 通知当前完整状态（供控制点主动查询后刷新用） */
     private fun notifyAvTransportCurrentState() {
-        val service = localDevice?.findService(UDAServiceId("AVTransport")) ?: return
-        val manager = service.manager
-        val implementation = manager?.implementation as? AVTransportServiceImpl ?: return
-        val lastChangeManager = manager as? LastChangeAwareServiceManager ?: return
-        try {
-            implementation.lastChange.reset()
-            implementation.appendCurrentState(implementation.lastChange, UnsignedIntegerFourBytes(0))
-            lastChangeManager.fireLastChange()
-        } catch (ex: Exception) {
-            logger.w("notify AVTransport LastChange failed: $ex")
+        val implementation = cachedAvTransportImpl ?: return
+        val pcs = cachedAvTransportManager?.propertyChangeSupport ?: return
+        scheduleNotification {
+            try {
+                implementation.lastChange.reset()
+                implementation.appendCurrentState(implementation.lastChange, UnsignedIntegerFourBytes(0))
+                implementation.lastChange.fire(pcs)
+            } catch (ex: Exception) {
+                logger.w("notify AVTransport current state LastChange failed: $ex")
+            }
         }
     }
 
     /** 通知音量变化给控制点 */
     fun notifyRenderControlLastChange(volume: Int) {
-        val manager = localDevice?.findService(UDAServiceId("RenderingControl"))?.manager
-        (manager?.implementation as? AudioRenderServiceImpl)?.lastChange?.setEventedValue(0, Volume(ChannelVolume(Channel.Master, volume)))
-        (manager as? LastChangeAwareServiceManager)?.fireLastChange()
+        try {
+            val manager = localDevice?.findService(UDAServiceId("RenderingControl"))?.manager
+            (manager?.implementation as? AudioRenderServiceImpl)?.lastChange?.setEventedValue(0, Volume(ChannelVolume(Channel.Master, volume)))
+            (manager as? LastChangeAwareServiceManager)?.fireLastChange()
+        } catch (ex: Exception) {
+            logger.w("notify RenderingControl LastChange failed: $ex")
+        }
     }
 
     // ---- Binder 包装器 ----

@@ -1,4 +1,4 @@
-﻿package com.android.cast.dlna.dmr
+package com.android.cast.dlna.dmr
 
 import android.os.Parcel
 import android.os.Parcelable
@@ -77,12 +77,15 @@ class CastAction(
     var nextURI: String? = null,
     var nextURIMetaData: String? = null,
     var stop: String? = null,
+    var isVideo: Boolean = false,
 ) : Parcelable {
     constructor(parcel: Parcel) : this(
         parcel.readString(),
         parcel.readString(),
         parcel.readString(),
-        parcel.readString()
+        parcel.readString(),
+        parcel.readString(),
+        parcel.readInt() == 1
     )
 
     override fun writeToParcel(parcel: Parcel, flags: Int) {
@@ -90,6 +93,8 @@ class CastAction(
         parcel.writeString(currentURIMetaData)
         parcel.writeString(nextURI)
         parcel.writeString(nextURIMetaData)
+        parcel.writeString(stop)
+        parcel.writeInt(if (isVideo) 1 else 0)
     }
 
     override fun describeContents(): Int = 0

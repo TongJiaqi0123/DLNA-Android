@@ -183,10 +183,11 @@ class AVTransportController(override val applicationContext: Context) : AvTransp
 
     /** 更新播放位置（由 PlayerRendererActivity 的进度回调定时调用） */
     fun updatePosition(position: String, duration: String) {
+        val effectiveDuration = keepKnownDurationIfIncomingIsEmpty(duration)
         positionTracker.update(position)
-        updateMediaInfo(duration)
-        _positionInfo = PositionInfo(1, duration, currentURIMetaData, currentURI, position, position, -1, -1)
-        trace("updatePosition", "position=$position,duration=$duration")
+        updateMediaInfo(effectiveDuration)
+        _positionInfo = PositionInfo(1, effectiveDuration, currentURIMetaData, currentURI, position, position, -1, -1)
+        trace("updatePosition", "position=$position,duration=$effectiveDuration")
     }
 
     /**
@@ -213,6 +214,15 @@ class AVTransportController(override val applicationContext: Context) : AvTransp
             duration,
             StorageMedium.NETWORK
         )
+    }
+
+    private fun keepKnownDurationIfIncomingIsEmpty(duration: String): String {
+        if (duration != "00:00:00") return duration
+        return listOf(
+            _positionInfo.trackDuration,
+            _mediaInfo.mediaDuration,
+            metadataDuration(currentURIMetaData)
+        ).firstOrNull { !it.isNullOrBlank() && it != "00:00:00" } ?: duration
     }
 
     /** DLNA play 指令：开始播放 */
@@ -306,8 +316,10 @@ class AVTransportController(override val applicationContext: Context) : AvTransp
         super.stop()
         mediaControl?.stop()
         positionTracker.reset()
-        _mediaInfo = MediaInfo()
-        _positionInfo = PositionInfo()
+        forcedRelTime = null
+        val duration = keepKnownDurationIfIncomingIsEmpty("00:00:00")
+        updateMediaInfo(duration)
+        _positionInfo = PositionInfo(1, duration, currentURIMetaData, currentURI, "00:00:00", "00:00:00", -1, -1)
     }
 
     /**

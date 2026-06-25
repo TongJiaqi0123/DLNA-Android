@@ -1,4 +1,4 @@
-﻿package com.dlna.android.service
+package com.dlna.android.service
 
 import android.content.Intent
 import android.net.Uri
@@ -6,7 +6,10 @@ import android.util.Log
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.view.View
+import android.view.WindowInsetsController
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -14,28 +17,29 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import com.android.cast.dlna.dmr.BaseRendererActivity
 import com.android.cast.dlna.dmr.CastAction
 import com.android.cast.dlna.dmr.RenderControl
 import com.android.cast.dlna.dmr.RenderState
 import com.dlna.android.core.lyrics.LyricLine
 import com.dlna.android.feature.renderer.LyricsRenderer
-import com.dlna.android.feature.renderer.AnimationStyle
+import com.dlna.android.feature.renderer.LyricsStyle
 import com.dlna.android.lyrics.LyricsFetcher
 import com.dlna.android.ui.theme.DlnaAndroidTheme
 import kotlinx.coroutines.launch
 import org.xml.sax.InputSource
 import java.io.File
 import java.io.StringReader
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 import javax.xml.parsers.DocumentBuilderFactory
 
 /**
@@ -84,6 +88,12 @@ class PlayerRendererActivity : BaseRendererActivity() {
     private var durationMs = mutableStateOf(0L)
     private var isPlaying = mutableStateOf(false)
     private var lyrics = mutableStateOf<List<LyricLine>>(emptyList())
+
+    /** 当前歌词展示模式 */
+    private var lyricsStyle = mutableStateOf(LyricsStyle.CLASSIC_FLOATING)
+
+    /** 专辑封面 URL（用于 Album Cover 模式） */
+    private var albumArtUrl = mutableStateOf<String?>(null)
 
     /** 上次收到 DLNA 指令的时间戳，用于 Watchdog 超时检测 */
     private var lastCommandTime = System.currentTimeMillis()
@@ -159,6 +169,22 @@ class PlayerRendererActivity : BaseRendererActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
+        // 沉浸式状态栏：隐藏状态栏和导航栏
+        window.decorView.systemUiVisibility = (
+            View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+            or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+            or View.SYSTEM_UI_FLAG_FULLSCREEN
+            or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+            or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+            or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+        )
+
+        // 恢复上次选择的歌词展示模式
+        getSharedPreferences("dlna_player", MODE_PRIVATE)
+            .getString("lyrics_style", null)
+            ?.let { runCatching { LyricsStyle.valueOf(it) }.getOrNull() }
+            ?.let { lyricsStyle.value = it }
+
         // 使用 ComposeView 嵌入 Compose UI 到传统 Activity 中
         val composeView = ComposeView(this).apply {
             setContent {
@@ -169,15 +195,26 @@ class PlayerRendererActivity : BaseRendererActivity() {
                         positionMs = currentPositionMs.value,
                         totalMs = durationMs.value,
                         playing = isPlaying.value,
-                        lyrics = lyrics.value
+                        lyrics = lyrics.value,
+                        lyricsStyle = lyricsStyle.value,
+                        albumArtUrl = albumArtUrl.value,
+                        onStyleChange = { style ->
+                            lyricsStyle.value = style
+                            getSharedPreferences("dlna_player", MODE_PRIVATE)
+                                .edit().putString("lyrics_style", style.name).apply()
+                        }
                     )
                 }
             }
         }
         setContentView(composeView)
 
-        // 初始化 ExoPlayer
-        exoPlayer = ExoPlayer.Builder(this).build()
+        // 初始化 ExoPlayer（支持 DASH/HLS/SmoothStreaming 流媒体格式）
+        exoPlayer = ExoPlayer.Builder(this)
+            .setMediaSourceFactory(
+                DefaultMediaSourceFactory(DefaultDataSource.Factory(this))
+            )
+            .build()
 
         // 注册 ExoPlayer 事件监听器
         exoPlayer.addListener(object : Player.Listener {
@@ -257,14 +294,14 @@ class PlayerRendererActivity : BaseRendererActivity() {
             currentMetadata = action.currentURIMetaData
             // 从 DIDL-Lite 元数据中提取歌名和歌手
             parseMetadata(action.currentURIMetaData)
-            // 设置媒体并开始播放
+            // 设置媒体并准备播放（先不自动播放，等歌词加载完再播放）
             exoPlayer.setMediaItem(MediaItem.fromUri(Uri.parse(uri)))
             exoPlayer.prepare()
-            exoPlayer.playWhenReady = true
+            exoPlayer.playWhenReady = false
             renderState = RenderState.PREPARING
             lastCommandTime = System.currentTimeMillis()
-            // 异步获取歌词
-            fetchLyrics()
+            // 异步获取歌词，加载完后开始播放
+            fetchLyricsAndPlay()
         }
     }
 
@@ -278,6 +315,7 @@ class PlayerRendererActivity : BaseRendererActivity() {
         if (metadata.isNullOrBlank()) {
             songTitle.value = ""
             songArtist.value = ""
+            albumArtUrl.value = null
             return
         }
         try {
@@ -285,33 +323,51 @@ class PlayerRendererActivity : BaseRendererActivity() {
                 .parse(InputSource(StringReader(metadata)))
             songTitle.value = doc.getElementsByTagName("dc:title").item(0)?.textContent ?: ""
             songArtist.value = doc.getElementsByTagName("upnp:artist").item(0)?.textContent ?: ""
+            // 提取专辑封面 URL
+            albumArtUrl.value = doc.getElementsByTagName("upnp:albumArtURI").item(0)?.textContent
+                ?: doc.getElementsByTagName("albumArtURI").item(0)?.textContent
         } catch (e: Exception) {
             songTitle.value = ""
             songArtist.value = ""
+            albumArtUrl.value = null
         }
     }
 
     /**
-     * 异步获取歌词。
-     * 优先通过网易云音乐 ID 获取，如果没有 ID 则通过标题+歌手搜索。
+     * 异步获取歌词，加载完后开始播放。超时3秒也强制播放。
      */
-    private fun fetchLyrics() {
+    private fun fetchLyricsAndPlay() {
         val title = songTitle.value
         val artist = songArtist.value
-        if (title.isBlank() && artist.isBlank()) return
+        val hasSearchQuery = title.isNotBlank() || artist.isNotBlank()
 
         kotlinx.coroutines.MainScope().launch {
             try {
-                val musicId = extractMusicId(currentMetadata)
-                val lrc = if (musicId != null) {
-                    LyricsFetcher.fetchByMusicId(musicId)
-                } else if (title.isNotBlank()) {
-                    LyricsFetcher.fetch(title, artist)
+                // 并行等歌词和超时，取先到的
+                val lrc = if (hasSearchQuery) {
+                    kotlinx.coroutines.withTimeoutOrNull(3000L) {
+                        try {
+                            val musicId = extractMusicId(currentMetadata)
+                            if (musicId != null) {
+                                LyricsFetcher.fetchByMusicId(musicId)
+                            } else if (title.isNotBlank()) {
+                                LyricsFetcher.fetch(title, artist)
+                            } else {
+                                emptyList()
+                            }
+                        } catch (e: Exception) {
+                            emptyList()
+                        }
+                    } ?: emptyList()
                 } else {
                     emptyList()
                 }
                 lyrics.value = lrc
             } catch (e: Exception) {
+                lyrics.value = emptyList()
+            } finally {
+                // 歌词加载完或超时，开始播放
+                exoPlayer.playWhenReady = true
             }
         }
     }
@@ -337,7 +393,7 @@ class PlayerRendererActivity : BaseRendererActivity() {
     private fun scheduleFinishAfterEnded() {
         cancelFinishAfterEnded()
         finishAfterEndedRunnable = Runnable { finish() }
-        mainHandler.postDelayed(finishAfterEndedRunnable!!, 3000)
+        mainHandler.postDelayed(finishAfterEndedRunnable!!, 2000)
     }
 
     private fun cancelFinishAfterEnded() {
@@ -363,24 +419,6 @@ class PlayerRendererActivity : BaseRendererActivity() {
             File(getExternalFilesDir(null), "dlna_trace.txt")
                 .appendText("${System.currentTimeMillis()}|activity.$action|$message\n")
         } catch (_: Exception) {
-        }
-    }
-
-    /**
-     * 在主线程上同步执行操作。
-     * DLNA 指令可能从 Cling 的后台线程调用，但播放器操作必须在主线程执行。
-     * 使用 CountDownLatch 阻塞调用线程直到主线程任务完成。
-     */
-    private fun runOnMainBlocking(block: () -> Unit) {
-        if (Looper.myLooper() == Looper.getMainLooper()) {
-            block()
-        } else {
-            val latch = CountDownLatch(1)
-            mainHandler.post {
-                block()
-                latch.countDown()
-            }
-            latch.await(5, TimeUnit.SECONDS)
         }
     }
 
@@ -419,7 +457,7 @@ class PlayerRendererActivity : BaseRendererActivity() {
         }
 
         override fun play(speed: Double?) {
-            runOnMainBlocking {
+            mainHandler.post {
                 lastCommandTime = System.currentTimeMillis()
                 trace("control.play.before", "player=${player.currentPosition},state=$renderState")
                 suppressNextStateNotification = true
@@ -432,7 +470,7 @@ class PlayerRendererActivity : BaseRendererActivity() {
         }
 
         override fun pause() {
-            runOnMainBlocking {
+            mainHandler.post {
                 lastCommandTime = System.currentTimeMillis()
                 trace("control.pause.before", "player=${player.currentPosition},state=$renderState")
                 player.playWhenReady = false
@@ -453,9 +491,15 @@ class PlayerRendererActivity : BaseRendererActivity() {
 
         override fun stop() {
             mainHandler.post {
-                player.stop()
+                try {
+                    player.stop()
+                } catch (e: Exception) {
+                    Log.w("PlayerRenderer", "stop failed: ${e.message}")
+                }
                 renderState = RenderState.STOPPED
                 isPlaying.value = false
+                // 延迟关闭：如果 2 秒内收到新 URI（切歌），则取消关闭
+                scheduleFinishAfterEnded()
             }
         }
 
@@ -481,6 +525,7 @@ class PlayerRendererActivity : BaseRendererActivity() {
  * 播放界面 Composable。
  *
  * 全屏深色背景，底部显示歌名、歌手和进度条，中间区域由 [LyricsRenderer] 渲染歌词动效。
+ * 支持通过点击歌词区域切换6种歌词展示模式。
  */
 @Composable
 private fun PlayerScreen(
@@ -489,57 +534,140 @@ private fun PlayerScreen(
     positionMs: Long,
     totalMs: Long,
     playing: Boolean,
-    lyrics: List<LyricLine>
+    lyrics: List<LyricLine>,
+    lyricsStyle: LyricsStyle,
+    albumArtUrl: String?,
+    onStyleChange: (LyricsStyle) -> Unit
 ) {
+    // 根据当前歌词风格确定背景色和信息栏颜色
+    val bgColor = when (lyricsStyle) {
+        LyricsStyle.INK_GLASS -> Color(0xFFF5F0E8)
+        LyricsStyle.FIREPLACE -> Color(0xFF0D0500)
+        LyricsStyle.RIPPLES -> Color(0xFF0A1628)
+        else -> Color(0xFF0A0A1E)
+    }
+    val infoBarBg = when (lyricsStyle) {
+        LyricsStyle.INK_GLASS -> Color(0xFFE8E0D0).copy(alpha = 0.85f)
+        else -> bgColor.copy(alpha = 0.85f)
+    }
+    val infoTextColor = when (lyricsStyle) {
+        LyricsStyle.INK_GLASS -> Color(0xFF2C2C2C)
+        else -> Color.White
+    }
+    val infoSubTextColor = when (lyricsStyle) {
+        LyricsStyle.INK_GLASS -> Color(0xFF666666)
+        else -> Color.White.copy(alpha = 0.5f)
+    }
+    val progressBgColor = when (lyricsStyle) {
+        LyricsStyle.INK_GLASS -> Color(0xFF999999).copy(alpha = 0.2f)
+        LyricsStyle.MOOD_LYRIC -> Color(0xFFB388FF).copy(alpha = 0.15f)
+        LyricsStyle.RIPPLES -> Color(0xFFFFD700).copy(alpha = 0.15f)
+        LyricsStyle.FIREPLACE -> Color(0xFFFF6B35).copy(alpha = 0.15f)
+        LyricsStyle.KARAOKE -> Color(0xFF00FFD4).copy(alpha = 0.15f)
+        LyricsStyle.ALBUM_COVER -> Color.White.copy(alpha = 0.2f)
+        LyricsStyle.CLASSIC_FLOATING -> Color.White.copy(alpha = 0.2f)
+    }
+    val progressColor = when (lyricsStyle) {
+        LyricsStyle.INK_GLASS -> Color(0xFF8B7355)
+        LyricsStyle.MOOD_LYRIC -> Color(0xFFB388FF)
+        LyricsStyle.RIPPLES -> Color(0xFFFFD700)
+        LyricsStyle.FIREPLACE -> Color(0xFFFF6B35)
+        LyricsStyle.KARAOKE -> Color(0xFF00FFD4)
+        LyricsStyle.ALBUM_COVER -> Color(0xFFFFE0B2)
+        LyricsStyle.CLASSIC_FLOATING -> Color.White
+    }
+
     Box(
-        modifier = Modifier.fillMaxSize().background(Color(0xFF0A0A1E))
+        modifier = Modifier.fillMaxSize()
     ) {
-        // 歌词动效区域（占满屏幕）
+        // 歌词动效区域（占满屏幕），点击切换模式
         if (lyrics.isNotEmpty()) {
             LyricsRenderer(
                 lyrics = lyrics,
                 currentTimeMs = positionMs,
-                animationStyle = AnimationStyle.KARAOKE,
+                style = lyricsStyle,
+                albumArtUrl = albumArtUrl,
                 modifier = Modifier.fillMaxSize()
             )
+
+            // 点击歌词区域切换模式
+            val allStyles = LyricsStyle.entries
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clickable {
+                        val currentIndex = allStyles.indexOf(lyricsStyle)
+                        val nextIndex = (currentIndex + 1) % allStyles.size
+                        onStyleChange(allStyles[nextIndex])
+                    }
+            )
+        } else {
+            // 无歌词时显示时间控件
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+                modifier = Modifier.fillMaxSize().background(bgColor).padding(bottom = 64.dp)
+            ) {
+                val curSec = (positionMs / 1000).toInt()
+                val totalSec = (totalMs / 1000).toInt().coerceAtLeast(1)
+                val curMin = curSec / 60
+                val curS = curSec % 60
+                val totalMin = totalSec / 60
+                val totalS = totalSec % 60
+                Text(
+                    text = "%d:%02d".format(curMin, curS),
+                    color = infoTextColor,
+                    fontSize = 48.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = "/ %d:%02d".format(totalMin, totalS),
+                    color = infoSubTextColor,
+                    fontSize = 20.sp
+                )
+            }
         }
 
-        // 底部信息栏：歌名、歌手、进度条
+        // 底部信息栏：透明背景，与歌词区域共用背景
         Column(
-            modifier = Modifier.fillMaxWidth().align(Alignment.BottomCenter).padding(24.dp)
+            modifier = Modifier
+                .fillMaxWidth()
+                .align(Alignment.BottomCenter)
         ) {
-            Text(
-                text = title.ifEmpty { "未知歌曲" },
-                color = Color.White,
-                fontSize = 20.sp
-            )
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = artist.ifEmpty { "未知歌手" },
-                color = Color.White.copy(alpha = 0.6f),
-                fontSize = 14.sp
-            )
-            Spacer(Modifier.height(12.dp))
+            // 歌名 + 歌手同行
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp).padding(top = 10.dp, bottom = 6.dp)
+            ) {
+                Text(
+                    text = title.ifEmpty { "未知歌曲" },
+                    color = infoTextColor,
+                    fontSize = 16.sp,
+                    maxLines = 1
+                )
+                if (artist.isNotEmpty()) {
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = artist,
+                        color = infoSubTextColor,
+                        fontSize = 12.sp,
+                        maxLines = 1
+                    )
+                }
+            }
+            // 进度条紧贴屏幕底部边缘
             if (totalMs > 0) {
                 val cur = (positionMs / 1000).toInt().coerceIn(0, (totalMs / 1000).toInt())
                 val total = (totalMs / 1000).toInt().coerceAtLeast(1)
-                // 进度条背景
                 Box(
-                    modifier = Modifier.fillMaxWidth().height(4.dp).background(Color.White.copy(alpha = 0.2f))
+                    modifier = Modifier.fillMaxWidth().height(3.dp).background(progressBgColor)
                 ) {
-                    // 进度条前景（青绿色）
                     Box(
                         modifier = Modifier.fillMaxHeight().fillMaxWidth(fraction = cur.toFloat() / total)
-                            .background(Color(0xFF00FFD4))
+                            .background(progressColor)
                     )
                 }
-                Spacer(Modifier.height(4.dp))
-                // 时间文本：当前位置 / 总时长
-                Text(
-                    "%02d:%02d / %02d:%02d".format(cur / 60, cur % 60, total / 60, total % 60),
-                    color = Color.White.copy(alpha = 0.5f),
-                    fontSize = 12.sp
-                )
             }
         }
     }

@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
@@ -46,6 +46,20 @@
             android:theme="@style/Theme.DlnaPlayer">
             <intent-filter>
                 <action android:name="com.dlna.action.SetAvTransport" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+
+        <!-- DLNA 视频投屏播放器 Activity -->
+        <activity
+            android:name=".service.VideoRendererActivity"
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:screenOrientation="landscape"
+            android:keepScreenOn="true"
+            android:theme="@style/Theme.DlnaPlayer">
+            <intent-filter>
+                <action android:name="com.dlna.action.SetAvTransportVideo" />
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>

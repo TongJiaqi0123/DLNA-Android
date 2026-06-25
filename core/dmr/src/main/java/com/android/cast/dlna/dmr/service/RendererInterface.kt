@@ -1,4 +1,4 @@
-﻿package com.android.cast.dlna.dmr.service
+package com.android.cast.dlna.dmr.service
 
 import android.content.Context
 import android.content.Intent
@@ -14,8 +14,21 @@ import org.fourthline.cling.support.model.TransportAction
 import org.fourthline.cling.support.model.TransportInfo
 import org.fourthline.cling.support.model.TransportSettings
 
-/** DLNA Action 常量：设置 AV 传输 URI 的广播 Action */
+/** DLNA Action 常量：设置 AV 传输 URI 的广播 Action（音频） */
 const val actionSetAvTransport = "com.dlna.action.SetAvTransport"
+
+/** DLNA Action 常量：设置 AV 传输 URI 的广播 Action（视频） */
+const val actionSetAvTransportVideo = "com.dlna.action.SetAvTransportVideo"
+
+/** 从 DIDL-Lite 元数据中判断是否为视频 */
+fun isVideoMetadata(metadata: String?): Boolean {
+    if (metadata.isNullOrBlank()) return false
+    // 检查 protocolInfo 中的 MIME 类型
+    if (Regex("""protocolInfo="[^"]*:[^"]*:(video/[^"]*):[^"]*"""").find(metadata) != null) return true
+    // 检查 upnp:class
+    if (Regex("""<upnp:class>[^<]*videoItem[^<]*</upnp:class>""", RegexOption.IGNORE_CASE).find(metadata) != null) return true
+    return false
+}
 
 /** Intent extra key：携带 CastAction 对象 */
 const val keyExtraCastAction = "extra.castAction"
@@ -70,10 +83,13 @@ interface AvTransportControl : RendererControl {
      * 将播放指令打包为 [CastAction]，通过 Intent 传递给 BaseRendererActivity 的子类。
      */
     private fun startCastActivity(content: CastAction.() -> Unit) {
-        applicationContext.startActivity(Intent(actionSetAvTransport).apply {
-            val castAction = CastAction()
-            content(castAction)
-            this.putExtra(keyExtraCastAction, castAction)
+        val castAction = CastAction()
+        content(castAction)
+        val isVideo = isVideoMetadata(castAction.currentURIMetaData)
+        val action = if (isVideo) actionSetAvTransportVideo else actionSetAvTransport
+        castAction.isVideo = isVideo
+        applicationContext.startActivity(Intent(action).apply {
+            putExtra(keyExtraCastAction, castAction)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         })
     }
